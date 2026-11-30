@@ -978,6 +978,31 @@
   S.zonasOn = false;
   try { S.zonasOn = localStorage.getItem("ctrl_zonas") === "1"; } catch (e) { /* nada */ }
   function zonaDe(p) { return p.takt || p.zona || ""; }
+  // Zona de cada pieza leída directo del modelo (GCP_TrenTakt o, si no hay, GCP_Zona), aunque la pieza
+  // no esté en el catálogo: así las zonas se ven aunque las piezas aún no traigan clave ni contratista.
+  // Se lee una vez por modelo; mientras tanto se usa lo del catálogo.
+  function zonaModelo(g) { return (S.zonasModelo && S.zonasModelo.get(g)) || ""; }
+  function zonaPieza(g) { var p = S.piezas[g]; return (p && zonaDe(p)) || zonaModelo(g); }
+  function leerZonasModelo() {
+    if (S.zonasModelo || leerZonasModelo.busy || !S.model || !S.db2guid || !S.db2guid.size) return;
+    var modelo = S.model;
+    leerZonasModelo.busy = true;
+    bulk(allIds(), ["GCP_TrenTakt", "GCP_Zona"]).then(function (res) {
+      if (S.model !== modelo) return;
+      var m = new Map();
+      res.forEach(function (r) {
+        var g = S.db2guid.get(r.dbId); if (!g) return;
+        var t = "", z = "";
+        (r.properties || []).forEach(function (p) {
+          var v = String(p.displayValue == null ? "" : p.displayValue).trim(), n = norm(p.displayName || p.attributeName);
+          if (n === "gcptrentakt") t = v; else if (n === "gcpzona") z = v;
+        });
+        if (t || z) m.set(g, t || z);
+      });
+      S.zonasModelo = m;
+    }).catch(function () { S.zonasModelo = new Map(); })
+      .finally(function () { leerZonasModelo.busy = false; if (S.model === modelo && S.zonasOn) pintarZonas(); });
+  }
   function avancePieza(g) {
     var r = rec(g), e = r.estatus || "Planeado";
     if (e === "Terminado" || e === "Estimado" || e === "Pagado") return 100;
@@ -986,15 +1011,18 @@
   }
   // Avance por zona: promedio de sus piezas (pesado por largo cuando las piezas lo traen, como en tramos).
   function datosZonas() {
-    var z = {};
-    Object.keys(S.piezas).forEach(function (g) {
-      var nom = zonaDe(S.piezas[g]); if (!nom) return;
+    var z = {}, vistos = new Set();
+    var agregar = function (g) {
+      if (vistos.has(g) || !S.guid2db.has(g)) return; vistos.add(g); // solo piezas que están en el modelo cargado
+      var nom = zonaPieza(g); if (!nom) return;
       (z[nom] = z[nom] || { nombre: nom, guids: [] }).guids.push(g);
-    });
+    };
+    Object.keys(S.piezas).forEach(agregar);
+    if (S.zonasModelo) S.zonasModelo.forEach(function (_, g) { agregar(g); });
     var lista = Object.values(z).sort(function (a, b) { return a.nombre.localeCompare(b.nombre, "es", { numeric: true }); });
     lista.forEach(function (o, i) {
       o.color = ZONA_COLORES[i % ZONA_COLORES.length];
-      var conLargo = o.guids.filter(function (g) { return S.piezas[g].largo > 0; });
+      var conLargo = o.guids.filter(function (g) { return S.piezas[g] && S.piezas[g].largo > 0; });
       var base = conLargo.length >= o.guids.length / 2 ? conLargo : o.guids;
       var peso = function (g) { return base === conLargo ? S.piezas[g].largo : 1; };
       var tot = 0, hecho = 0;
@@ -1034,7 +1062,9 @@
   function rumboModelo() {
     if (S.rumbo != null) return S.rumbo;
     var it = S.model.getInstanceTree(), pl = planoH(), hist = new Float64Array(180), frags = [];
-    Object.keys(S.piezas).forEach(function (g) { var id = S.guid2db.get(g); if (id != null) it.enumNodeFragments(id, function (f) { frags.push(f); }, true); });
+    var gs = Object.keys(S.piezas).filter(function (g) { return S.guid2db.has(g); });
+    if (!gs.length && S.zonasModelo) S.zonasModelo.forEach(function (_, g) { gs.push(g); });
+    gs.forEach(function (g) { var id = S.guid2db.get(g); if (id != null) it.enumNodeFragments(id, function (f) { frags.push(f); }, true); });
     var paso = Math.max(1, Math.floor(frags.length / 600));
     for (var k = 0; k < frags.length; k += paso) {
       var pts = puntosFrag(frags[k], 32); if (pts.length < 3) continue;
@@ -1086,13 +1116,24 @@
     var v = S.viewer;
     quitarZonas();
     if (!S.zonasOn || !v || !S.model || !S.guid2db || !S.guid2db.size || typeof THREE === "undefined") return;
+    if (!S.zonasModelo) {
+      leerZonasModelo();
+      if (!Object.keys(S.piezas).some(function (g) { return S.guid2db.has(g); })) {
+        $("zonas-lista").hidden = false; $("zonas-lista").replaceChildren(el("b", { text: "Zonas" }), el("span", { class: "muted", text: "Leyendo las zonas del modelo…" }));
+        return;
+      }
+    }
     var lista = datosZonas();
     if (!lista.length) { $("zonas-lista").hidden = false; $("zonas-lista").replaceChildren(el("b", { text: "Zonas" }), el("span", { class: "muted", text: "Las piezas no traen tren takt ni zona." })); return; }
     v.impl.createOverlayScene("zonas"); S.zonasEscena = true;
     var rumbo = rumboModelo(); S.zonasRumbo = rumbo;
     lista.forEach(function (o) {
       // Caja a escuadra con el edificio: se calcula en su marco girado y se coloca girada de vuelta.
-      var caja = cajaLocal(o.guids, rumbo); if (caja.isEmpty()) return;
+      // Las cajas se guardan por zona: con miles de piezas calcularlas cuesta, y solo cambian si cambian sus piezas.
+      S.zonaCajas = S.zonaCajas || new Map();
+      var ck = o.nombre + "|" + o.guids.length + "|" + rumbo, cc = S.zonaCajas.get(ck);
+      if (!cc) { cc = { caja: cajaLocal(o.guids, rumbo), mundo: cajaPiezas(o.guids) }; S.zonaCajas.set(ck, cc); }
+      var caja = cc.caja.clone(); if (caja.isEmpty()) return;
       var t = caja.size(), cl = caja.center(), pl = planoH();
       var margen = Math.max(t.x, t.y, t.z) * 0.01 + 0.05; // un poco más grande que sus piezas
       caja.expandByScalar(margen / 2);
@@ -1102,7 +1143,7 @@
       var cw = girar(cl[pl.a], cl[pl.b], rumbo), c = new THREE.Vector3(); c[pl.a] = cw[0]; c[pl.b] = cw[1]; c[pl.up] = cl[pl.up];
       masa.position.copy(c);
       if (pl.up === "z") masa.rotation.z = rumbo; else masa.rotation.y = -rumbo;
-      o.cajaMundo = cajaPiezas(o.guids);
+      o.cajaMundo = cc.mundo;
       v.impl.addOverlay("zonas", masa);
       try { var bordes = new THREE.EdgesHelper(masa, new THREE.Color(o.color).getHex()); bordes.material.transparent = true; bordes.material.opacity = 0.7; v.impl.addOverlay("zonas", bordes); o.bordes = bordes; } catch (e) { /* sin bordes */ }
       o.caja = caja; o.masa = masa;
@@ -2396,7 +2437,7 @@
           v.addEventListener(Autodesk.Viewing.OBJECT_TREE_CREATED_EVENT, function () { buildMaps().then(listoMapas); });
           if (model.getInstanceTree()) buildMaps().then(listoMapas);
           v.addEventListener(Autodesk.Viewing.SELECTION_CHANGED_EVENT, onViewerSelect);
-          S.centros = new Map(); S.marcasModelo = new Map(); S.rumbo = null;
+          S.centros = new Map(); S.marcasModelo = new Map(); S.rumbo = null; S.zonasModelo = null; S.zonaCajas = null;
           v.addEventListener(Autodesk.Viewing.CAMERA_CHANGE_EVENT, etiquetas3D);
           v.addEventListener(Autodesk.Viewing.ISOLATE_EVENT, etiquetas3D);
           v.addEventListener(Autodesk.Viewing.HIDE_EVENT, etiquetas3D);
