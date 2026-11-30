@@ -1084,19 +1084,49 @@
     return S.rumbo;
   }
   // Caja de las piezas en el marco del edificio (girado «rumbo»): {min, max} locales.
+  // Ignora las piezas sueltas lejos del grupo (p. ej. exteriores a los que les tocó la zona más cercana)
+  // y las piezas enormes (terreno, banquetas): la caja es la del núcleo de la zona.
   function cajaLocal(guids, rumbo) {
-    var it = S.model.getInstanceTree(), pl = planoH(), caja = new THREE.Box3();
+    var it = S.model.getInstanceTree(), pl = planoH(), cajas = [];
     guids.forEach(function (g) {
       var id = S.guid2db.get(g); if (id == null) return;
+      var b = new THREE.Box3();
       it.enumNodeFragments(id, function (f) {
         puntosFrag(f, 24).forEach(function (q) {
           var r = girar(q[pl.a], q[pl.b], -rumbo), w = new THREE.Vector3();
           w[pl.a] = r[0]; w[pl.b] = r[1]; w[pl.up] = q[pl.up];
-          caja.expandByPoint(w);
+          b.expandByPoint(w);
         });
       }, true);
+      if (!b.isEmpty()) cajas.push(b);
     });
+    var caja = new THREE.Box3();
+    if (cajas.length < 20) { cajas.forEach(function (b) { caja.union(b); }); return caja; }
+    var ejes = [pl.a, pl.b, pl.up], rango = {};
+    ejes.forEach(function (k) {
+      var c = cajas.map(function (b) { return (b.min[k] + b.max[k]) / 2; }).sort(function (x, y) { return x - y; });
+      var lo = c[Math.floor(c.length * 0.03)], hi = c[Math.ceil(c.length * 0.97) - 1], pad = (hi - lo) * 0.1 + 1;
+      rango[k] = [lo - pad, hi + pad, hi - lo];
+    });
+    cajas.forEach(function (b) {
+      var dentro = ejes.every(function (k) {
+        var m = (b.min[k] + b.max[k]) / 2, tam = b.max[k] - b.min[k], r = rango[k];
+        return m >= r[0] && m <= r[1] && (k === pl.up || tam <= Math.max(r[2] * 1.5, 1));
+      });
+      if (dentro) caja.union(b);
+    });
+    if (caja.isEmpty()) cajas.forEach(function (b) { caja.union(b); });
     return caja;
+  }
+  // Caja en mundo (ejes del visor) que contiene una caja del marco del edificio.
+  function mundoDeLocal(caja, rumbo) {
+    var out = new THREE.Box3(); if (caja.isEmpty()) return out;
+    var pl = planoH();
+    [caja.min[pl.a], caja.max[pl.a]].forEach(function (a) { [caja.min[pl.b], caja.max[pl.b]].forEach(function (b) {
+      var r = girar(a, b, rumbo);
+      [caja.min[pl.up], caja.max[pl.up]].forEach(function (u) { var w = new THREE.Vector3(); w[pl.a] = r[0]; w[pl.b] = r[1]; w[pl.up] = u; out.expandByPoint(w); });
+    }); });
+    return out;
   }
   function cajaPiezas(guids) {
     var it = S.model.getInstanceTree(), fl = S.model.getFragmentList(), caja = new THREE.Box3(), tmp = new THREE.Box3();
@@ -1132,7 +1162,7 @@
       // Las cajas se guardan por zona: con miles de piezas calcularlas cuesta, y solo cambian si cambian sus piezas.
       S.zonaCajas = S.zonaCajas || new Map();
       var ck = o.nombre + "|" + o.guids.length + "|" + rumbo, cc = S.zonaCajas.get(ck);
-      if (!cc) { cc = { caja: cajaLocal(o.guids, rumbo), mundo: cajaPiezas(o.guids) }; S.zonaCajas.set(ck, cc); }
+      if (!cc) { var cl0 = cajaLocal(o.guids, rumbo); cc = { caja: cl0, mundo: mundoDeLocal(cl0, rumbo) }; S.zonaCajas.set(ck, cc); }
       var caja = cc.caja.clone(); if (caja.isEmpty()) return;
       var t = caja.size(), cl = caja.center(), pl = planoH();
       var margen = Math.max(t.x, t.y, t.z) * 0.01 + 0.05; // un poco más grande que sus piezas
