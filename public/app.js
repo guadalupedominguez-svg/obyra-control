@@ -1088,15 +1088,21 @@
   // y las piezas enormes (terreno, banquetas): la caja es la del núcleo de la zona.
   function cajaLocal(guids, rumbo) {
     var it = S.model.getInstanceTree(), pl = planoH(), cajas = [];
+    var fl = S.model.getFragmentList(), fb = new THREE.Box3(), w = new THREE.Vector3();
     guids.forEach(function (g) {
       var id = S.guid2db.get(g); if (id == null) return;
+      // Esquinas de la caja de cada fragmento (rápido: no lee la geometría; con miles de piezas
+      // leer vértices congelaba la página al cargar modelos grandes).
       var b = new THREE.Box3();
       it.enumNodeFragments(id, function (f) {
-        puntosFrag(f, 24).forEach(function (q) {
-          var r = girar(q[pl.a], q[pl.b], -rumbo), w = new THREE.Vector3();
-          w[pl.a] = r[0]; w[pl.b] = r[1]; w[pl.up] = q[pl.up];
-          b.expandByPoint(w);
-        });
+        fl.getWorldBounds(f, fb);
+        if (fb.isEmpty()) return;
+        [fb.min[pl.a], fb.max[pl.a]].forEach(function (x) { [fb.min[pl.b], fb.max[pl.b]].forEach(function (y) {
+          var r = girar(x, y, -rumbo);
+          w.set(0, 0, 0); w[pl.a] = r[0]; w[pl.b] = r[1];
+          w[pl.up] = fb.min[pl.up]; b.expandByPoint(w);
+          w[pl.up] = fb.max[pl.up]; b.expandByPoint(w);
+        }); });
       }, true);
       if (!b.isEmpty()) cajas.push(b);
     });
@@ -2463,7 +2469,7 @@
         v.loadDocumentNode(doc, node).then(function (model) {
           S.model = model;
           $("multi").hidden = false;
-          var listoMapas = function () { viewerMsg(""); paintModel(); pintarZonas(); if (window.OBYRA_LEAN && window.OBYRA_LEAN.refrescar) window.OBYRA_LEAN.refrescar(); };
+          var listoMapas = function () { viewerMsg(""); paintModel(); setTimeout(pintarZonas, 300); if (window.OBYRA_LEAN && window.OBYRA_LEAN.refrescar) window.OBYRA_LEAN.refrescar(); };
           v.addEventListener(Autodesk.Viewing.OBJECT_TREE_CREATED_EVENT, function () { buildMaps().then(listoMapas); });
           if (model.getInstanceTree()) buildMaps().then(listoMapas);
           v.addEventListener(Autodesk.Viewing.SELECTION_CHANGED_EVENT, onViewerSelect);
