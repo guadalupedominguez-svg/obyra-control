@@ -11,7 +11,22 @@ import { route, readJson, HttpError, cleanText } from "../lib/http.js";
 import { key, getJson, setJson } from "../lib/store.js";
 import { requireUser, can } from "../lib/users.js";
 import { guardarNombreProyecto } from "./proyectos.js";
-import { formaStatus, parseFormaLink, latestVersion, parseFolderLink, folderInfo, b64url } from "../lib/forma.js";
+import { formaStatus, parseFormaLink, latestVersion, parseFolderLink, folderInfo, b64url, versionVisible } from "../lib/forma.js";
+
+const AUTO_MIN = 10; // cada cuántos minutos, como máximo, se busca sola una versión nueva del IFC
+
+// Pone en la obra la versión más reciente del IFC que el visor ya puede mostrar
+// y anota la más nueva que todavía no está lista (pendiente).
+async function tomarVersionVisible(o) {
+  const { lista, pendiente } = await versionVisible(o.projectId, o.lineage);
+  o.pendiente = pendiente && (!lista || (pendiente.version || 0) > (lista.versionNumber || 0)) ? pendiente : null;
+  if (lista && (lista.versionUrn !== o.versionUrn || lista.derivUrn !== o.derivUrn)) {
+    if (!/\.ifc$/i.test(lista.fileName)) throw new HttpError(400, `El archivo "${lista.fileName}" no es un IFC.`);
+    Object.assign(o, lista, { actualizado: new Date().toISOString() });
+    return true;
+  }
+  return false;
+}
 
 const OBRA = () => key("obra");
 
@@ -19,12 +34,22 @@ export default route(["GET", "POST"], async (req, res) => {
   if (req.method === "GET") {
     const me = await requireUser(req);
     const o = (await getJson(OBRA())) || {};
+    // Actualización automática: al abrir la app se usa la versión más reciente del IFC que ya se puede ver
+    // (así, a la hora de la junta, aparece la exportada la noche anterior sin que nadie la cambie a mano).
+    if (o.projectId && o.lineage && Date.now() - (o.revisadoAuto ? Date.parse(o.revisadoAuto) : 0) > AUTO_MIN * 60000) {
+      o.revisadoAuto = new Date().toISOString();
+      try {
+        if (await tomarVersionVisible(o)) o.actualizadoPor = "automático";
+      } catch { /* sin conexión con Forma: se queda la versión actual */ }
+      await setJson(OBRA(), o);
+    }
     const out = {
       nombre: o.nombre || "Obra sin nombre",
       unidad: o.unidad === "ensamble" ? "ensamble" : "elemento", // qué cuenta como pieza: el elemento o el ensamble del IFC
       modelo: o.versionUrn
-        ? { urn: b64url(o.versionUrn), version: o.versionNumber, archivo: o.fileName, fecha: o.fecha, actualizado: o.actualizado }
+        ? { urn: o.derivUrn || b64url(o.versionUrn), version: o.versionNumber, archivo: o.fileName, fecha: o.fecha, actualizado: o.actualizado }
         : null,
+      pendiente: o.pendiente || null, // versión más nueva que Autodesk aún no deja ver
       carpeta: o.carpeta ? { nombre: o.carpeta.nombre, ruta: o.carpeta.ruta || [] } : null,
       carpetas: Object.fromEntries(Object.entries(o.carpetas || {}).map(([c, x]) => [c, { nombre: x.nombre, ruta: x.ruta || [] }])),
     };
@@ -36,7 +61,7 @@ export default route(["GET", "POST"], async (req, res) => {
       if (req.query && req.query.revisar && o.projectId && o.lineage) {
         try {
           const v = await latestVersion(o.projectId, o.lineage);
-          if (v.versionUrn !== o.versionUrn && (v.versionNumber || 0) > (o.versionNumber || 0)) {
+          if (v.versionUrn !== o.versionUrn && (v.versionNumber || 0) > (o.versionNumber || 0) && !(o.pendiente && o.pendiente.version === v.versionNumber)) {
             out.nueva = { version: v.versionNumber, archivo: v.fileName, fecha: v.fecha };
           }
         } catch { /* sin conexión con Forma: no se avisa */ }
@@ -63,7 +88,10 @@ export default route(["GET", "POST"], async (req, res) => {
     const { projectId, lineage } = parseFormaLink(link);
     const v = await latestVersion(projectId, lineage);
     if (!/\.ifc$/i.test(v.fileName)) throw new HttpError(400, `El archivo "${v.fileName}" no es un IFC.`);
-    Object.assign(o, { formaUrl: link, projectId, lineage, ...v, actualizado: new Date().toISOString(), actualizadoPor: me.email });
+    Object.assign(o, { formaUrl: link, projectId, lineage, ...v, derivUrn: null, actualizado: new Date().toISOString(), actualizadoPor: me.email });
+    // Si la última versión todavía no se puede ver, se usa la más reciente que sí (y se anota la pendiente).
+    try { await tomarVersionVisible(o); } catch { /* sin revisar el visor: se queda la última versión */ }
+    o.revisadoAuto = new Date().toISOString();
   } else if (body.action === "carpeta") {
     const contratista = cleanText(body.contratista, 60, "El contratista").toUpperCase();
     const url = cleanText(body.url, 2000, "La liga", { required: !contratista });

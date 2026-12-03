@@ -2098,7 +2098,8 @@
     $("modelo-url").value = o.formaUrl || "";
     qsa('input[name="unidad"]').forEach(function (r) { r.checked = r.value === (o.unidad || "elemento"); });
     renderCarpetasContr();
-    $("modelo-estado").textContent = o.modelo ? o.modelo.archivo + " · versión " + o.modelo.version + " · revisado " + fecha(o.modelo.actualizado) : "Sin modelo.";
+    $("modelo-estado").textContent = (o.modelo ? o.modelo.archivo + " · versión " + o.modelo.version + " · revisado " + fecha(o.modelo.actualizado) : "Sin modelo.")
+      + (o.pendiente ? " La versión " + o.pendiente.version + " aún no se puede ver: Autodesk " + (o.pendiente.estado === "procesando" ? "la está procesando" + (o.pendiente.progreso ? " (" + o.pendiente.progreso + ")" : "") : o.pendiente.estado === "fallo" ? "no pudo procesarla" : "todavía no la tiene lista para el visor") + "; la app la usará sola en cuanto esté lista." : "");
     $("cat-estado").textContent = S.version ? Object.keys(S.piezas).length + " piezas leídas de la versión " + S.version + "." : "Aún no se han leído piezas.";
   }
   // Una fila por contratista (los del modelo y los que ya tienen carpeta) más la carpeta general.
@@ -2481,7 +2482,9 @@
           v.addEventListener(Autodesk.Viewing.VIEWER_RESIZE_EVENT, etiquetas3D);
         }).catch(function () { viewerMsg("No se pudo cargar el modelo."); });
       }, function (code, msg) {
-        viewerMsg(code === 4 || code === 5 ? "La cuenta conectada a Forma no tiene acceso a este modelo, o la conexión venció. Un administrador debe volver a conectar Forma." : "No se pudo abrir el modelo de Forma (" + (msg || code) + ").");
+        viewerMsg(code === 4 ? "La cuenta conectada a Forma no tiene acceso a este modelo, o la conexión venció. Un administrador debe volver a conectar Forma."
+          : code === 5 || code === 9 ? "Autodesk todavía no tiene lista esta versión del modelo para el visor. La app usará la versión más reciente que ya se pueda ver; recarga en unos minutos."
+          : "No se pudo abrir el modelo de Forma (" + (msg || code) + ").");
       });
     }).catch(function (e) { viewerMsg(e.message); });
   }
