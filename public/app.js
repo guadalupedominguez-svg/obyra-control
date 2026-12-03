@@ -2471,7 +2471,7 @@
         v.loadDocumentNode(doc, node).then(function (model) {
           S.model = model;
           $("multi").hidden = false;
-          var listoMapas = function () { viewerMsg(""); paintModel(); setTimeout(pintarZonas, 300); if (window.OBYRA_LEAN && window.OBYRA_LEAN.refrescar) window.OBYRA_LEAN.refrescar(); };
+          var listoMapas = function () { viewerMsg(""); paintModel(); setTimeout(pintarZonas, 300); if (window.OBYRA_LEAN && window.OBYRA_LEAN.refrescar) window.OBYRA_LEAN.refrescar(); leerSiCambio(); };
           v.addEventListener(Autodesk.Viewing.OBJECT_TREE_CREATED_EVENT, function () { buildMaps().then(listoMapas); });
           if (model.getInstanceTree()) buildMaps().then(listoMapas);
           v.addEventListener(Autodesk.Viewing.SELECTION_CHANGED_EVENT, onViewerSelect);
@@ -2941,6 +2941,16 @@
     return numeric ? null : "";
   }
 
+  // Lectura automática: si un administrador abre la app y el modelo cargado es de otra versión
+  // que la de las piezas leídas, se leen las piezas sin que tenga que dar clic (una vez por versión).
+  function leerSiCambio() {
+    if (!S.permisos.administrar || !S.obra || !S.obra.modelo || !$("cat-btn")) return;
+    var v = String(S.obra.modelo.version || "");
+    if (!v || String(S.version || "") === v || S.leidaAuto === S.obra.modelo.urn) return;
+    S.leidaAuto = S.obra.modelo.urn;
+    toast("Hay una versión nueva del modelo (" + v + "). Leyendo sus piezas…");
+    leerCatalogo();
+  }
   function leerCatalogo() {
     if (!S.model) { toast("Primero carga el modelo.", true); return; }
     var btn = $("cat-btn"); btn.disabled = true;
