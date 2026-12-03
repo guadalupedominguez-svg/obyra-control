@@ -2099,7 +2099,8 @@
     qsa('input[name="unidad"]').forEach(function (r) { r.checked = r.value === (o.unidad || "elemento"); });
     renderCarpetasContr();
     $("modelo-estado").textContent = (o.modelo ? o.modelo.archivo + " · versión " + o.modelo.version + " · revisado " + fecha(o.modelo.actualizado) : "Sin modelo.")
-      + (o.pendiente ? " La versión " + o.pendiente.version + " aún no se puede ver: Autodesk " + (o.pendiente.estado === "procesando" ? "la está procesando" + (o.pendiente.progreso ? " (" + o.pendiente.progreso + ")" : "") : o.pendiente.estado === "fallo" ? "no pudo procesarla" : "todavía no la tiene lista para el visor") + "; la app la usará sola en cuanto esté lista." : "");
+      + (o.pendiente ? " La versión " + o.pendiente.version + " aún no se puede ver: Autodesk " + (o.pendiente.estado === "procesando" ? "la está procesando" + (o.pendiente.progreso ? " (" + o.pendiente.progreso + ")" : "") : o.pendiente.estado === "convirtiendo" ? "la está convirtiendo para el visor (pedido " + fecha(o.pendiente.pedida) + ")" : o.pendiente.estado === "fallo" ? "no pudo procesarla" : "todavía no la tiene lista para el visor") + "; la app la usará sola en cuanto esté lista."
+        + (o.pendiente.nota === "reconectar" ? " Para que la app pida la conversión, da clic en «Volver a conectar» Forma." : o.pendiente.nota === "error" ? " No se pudo pedir la conversión: " + (o.pendiente.detalle || "") : "") : "");
     $("cat-estado").textContent = S.version ? Object.keys(S.piezas).length + " piezas leídas de la versión " + S.version + "." : "Aún no se han leído piezas.";
   }
   // Una fila por contratista (los del modelo y los que ya tienen carpeta) más la carpeta general.
