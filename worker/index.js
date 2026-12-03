@@ -19,6 +19,12 @@ const FORMA = () => import("../api/forma/[action].js");
 const SECURITY = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin" };
 
 export default {
+  // Revisión programada del modelo (ver "triggers" en wrangler.jsonc).
+  async scheduled(event, env, ctx) {
+    for (const [k, v] of Object.entries(env)) if (typeof v === "string") process.env[k] = v;
+    const { revisionProgramada } = await import("../api/obra.js");
+    ctx.waitUntil(revisionProgramada().then((r) => console.log("revision programada", JSON.stringify(r)), (e) => console.error("revision programada", e && e.message)));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api/")) {

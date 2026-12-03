@@ -10,7 +10,8 @@
 import { route, readJson, HttpError, cleanText } from "../lib/http.js";
 import { key, getJson, setJson } from "../lib/store.js";
 import { requireUser, can } from "../lib/users.js";
-import { guardarNombreProyecto } from "./proyectos.js";
+import { guardarNombreProyecto, listaProyectos } from "./proyectos.js";
+import { conProyecto } from "../lib/proyecto.js";
 import { formaStatus, parseFormaLink, latestVersion, parseFolderLink, folderInfo, b64url, versionVisible } from "../lib/forma.js";
 
 const AUTO_MIN = 10; // cada cuántos minutos, como máximo, se busca sola una versión nueva del IFC
@@ -29,6 +30,29 @@ async function tomarVersionVisible(o) {
 }
 
 const OBRA = () => key("obra");
+
+// Revisión programada (Cron de Cloudflare, en la noche y antes de la junta): en cada proyecto pide la conversión
+// del IFC nuevo y cambia a la versión más reciente que ya se puede ver, sin que nadie abra la app.
+export async function revisionProgramada() {
+  const out = [];
+  for (const p of await listaProyectos()) {
+    await conProyecto(p.id, async () => {
+      const o = (await getJson(OBRA())) || {};
+      if (!o.projectId || !o.lineage) return;
+      try {
+        const cambio = await tomarVersionVisible(o);
+        if (cambio) o.actualizadoPor = "automático";
+        out.push({ proyecto: p.id, version: o.versionNumber, pendiente: o.pendiente && o.pendiente.version, cambio });
+      } catch (e) {
+        out.push({ proyecto: p.id, error: String((e && e.message) || e).slice(0, 200) });
+        return;
+      }
+      o.revisadoAuto = new Date().toISOString();
+      await setJson(OBRA(), o);
+    });
+  }
+  return out;
+}
 
 export default route(["GET", "POST"], async (req, res) => {
   if (req.method === "GET") {
